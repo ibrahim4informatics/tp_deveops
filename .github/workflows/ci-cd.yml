@@ -1,0 +1,98 @@
+# Pipeline CI/CD : Build -> Test -> Deploy
+name: CI-CD
+
+# Quand le pipeline se lance : à chaque push sur main (+ bouton manuel dans l'onglet Actions)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Droits donnés au jeton GITHUB_TOKEN : lire le code, écrire dans GHCR
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # ---------------------------------------------------------------
+  # ÉTAPE 1 : BUILD -> construire l'image Docker et la publier sur GHCR
+  # ---------------------------------------------------------------
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Calculer le nom de l'image (en minuscules)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Se connecter à GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Construire l'image
+        run: |
+          docker build -t ${{ steps.name.outputs.image }}:${{ github.sha }} \
+                       -t ${{ steps.name.outputs.image }}:latest .
+
+      - name: Publier l'image (push)
+        run: |
+          docker push ${{ steps.name.outputs.image }}:${{ github.sha }}
+          docker push ${{ steps.name.outputs.image }}:latest
+
+  # ---------------------------------------------------------------
+  # ÉTAPE 2 : TEST -> lancer pytest dans l'image qu'on vient de publier
+  # ---------------------------------------------------------------
+  test:
+    runs-on: ubuntu-latest
+    needs: build
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}:${{ github.sha }}
+    steps:
+      - name: Se connecter à GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Lancer les tests
+        run: docker run --rm "$IMAGE" python -m pytest -v
+
+  # ---------------------------------------------------------------
+  # ÉTAPE 3 : DEPLOY -> pull de l'image, lancement avec volume, vérification
+  # ---------------------------------------------------------------
+  deploy:
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}:${{ github.sha }}
+    steps:
+      - name: Se connecter à GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Récupérer l'image (pull)
+        run: docker pull "$IMAGE"
+
+      - name: Démarrer le conteneur avec un volume persistant
+        run: |
+          docker volume create contacts-data
+          docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data "$IMAGE"
+
+      - name: Vérifier que l'application répond sur le port 5000
+        run: |
+          for i in $(seq 1 10); do
+            curl -sf http://localhost:5000 > /dev/null && echo "Application OK" && exit 0
+            sleep 2
+          done
+          echo "L'application ne répond pas" && docker logs annuaire && exit 1
+
+      - name: Vérifier la persistance des données (volume)
+        run: |
+          # ajouter un contact
+          curl -sf -X POST http://localhost:5000/ajouter \
+               -d "nom=Pipeline&prenom=Test&telephone=0500000000&email=ci@test.dz" > /dev/null
+          # supprimer le conteneur puis en recréer un nouveau sur le même volume
+          docker rm -f annuaire
+          docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data "$IMAGE"
+          # attendre que le nouveau conteneur réponde
+          for i in $(seq 1 10); do curl -sf http://localhost:5000 > /dev/null && break; sleep 2; done
+          # le contact doit toujours être là
+          curl -sf http://localhost:5000 | grep -q "Pipeline" && echo "Données conservées OK"
