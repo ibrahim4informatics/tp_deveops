@@ -61,7 +61,7 @@ jobs:
   # ---------------------------------------------------------------
   deploy:
     runs-on: ubuntu-latest
-    needs: test
+    needs: [build, test]   # build: pour lire son output "image" / test: pour attendre la fin des tests
     env:
       IMAGE: ${{ needs.build.outputs.image }}:${{ github.sha }}
     steps:
