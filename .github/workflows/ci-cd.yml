@@ -12,6 +12,11 @@ permissions:
   contents: read
   packages: write
 
+# "shell: bash" active -e ET pipefail : une erreur au milieu d'un pipe (a | b) fait échouer l'étape
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # ---------------------------------------------------------------
   # ÉTAPE 1 : BUILD -> construire l'image Docker et la publier sur GHCR
@@ -34,12 +39,20 @@ jobs:
       - name: Construire l'image
         run: |
           docker build -t ${{ steps.name.outputs.image }}:${{ github.sha }} \
-                       -t ${{ steps.name.outputs.image }}:latest .
+                       -t ${{ steps.name.outputs.image }}:latest . \
+            || { echo "::error::Échec de la construction de l'image Docker"; exit 1; }
 
       - name: Publier l'image (push)
         run: |
-          docker push ${{ steps.name.outputs.image }}:${{ github.sha }}
-          docker push ${{ steps.name.outputs.image }}:latest
+          for tag in "${{ github.sha }}" latest; do
+            docker push "${{ steps.name.outputs.image }}:$tag" \
+              || { echo "::error::Échec de la publication du tag $tag sur GHCR"; exit 1; }
+          done
+
+      - name: Vérifier que l'image est bien présente sur GHCR
+        run: |
+          docker manifest inspect "${{ steps.name.outputs.image }}:${{ github.sha }}" > /dev/null \
+            || { echo "::error::Image introuvable sur GHCR après la publication"; exit 1; }
 
   # ---------------------------------------------------------------
   # ÉTAPE 2 : TEST -> lancer pytest dans l'image qu'on vient de publier
@@ -76,23 +89,45 @@ jobs:
           docker volume create contacts-data
           docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data "$IMAGE"
 
+      # --fail-with-body : erreur si le code HTTP est >= 400, en gardant le corps de la réponse
+      # --retry-all-errors : réessayer aussi tant que l'application n'a pas fini de démarrer
       - name: Vérifier que l'application répond sur le port 5000
         run: |
-          for i in $(seq 1 10); do
-            curl -sf http://localhost:5000 > /dev/null && echo "Application OK" && exit 0
-            sleep 2
-          done
-          echo "L'application ne répond pas" && docker logs annuaire && exit 1
+          curl -sS --fail-with-body --max-time 10 --retry 10 --retry-delay 2 --retry-all-errors \
+               -o accueil.html http://localhost:5000 \
+            || { echo "::error::L'application ne répond pas correctement"; cat accueil.html 2>/dev/null || true; exit 1; }
+          echo "Application OK"
+
+      - name: Ajouter un contact de test
+        run: |
+          # /ajouter doit répondre 302 (redirection vers l'accueil) ; tout autre code est une erreur
+          code=$(curl -sS --max-time 10 -o reponse.txt -w '%{http_code}' \
+                      -d "nom=Pipeline&prenom=Test&telephone=0500000000&email=ci@test.dz" \
+                      http://localhost:5000/ajouter) \
+            || { echo "::error::POST /ajouter : pas de réponse de l'application"; exit 1; }
+          if [ "$code" != "302" ]; then
+            echo "::error::POST /ajouter a renvoyé le code HTTP $code au lieu de 302"
+            cat reponse.txt
+            exit 1
+          fi
+          echo "Contact ajouté OK"
 
       - name: Vérifier la persistance des données (volume)
         run: |
-          # ajouter un contact
-          curl -sf -X POST http://localhost:5000/ajouter \
-               -d "nom=Pipeline&prenom=Test&telephone=0500000000&email=ci@test.dz" > /dev/null
           # supprimer le conteneur puis en recréer un nouveau sur le même volume
           docker rm -f annuaire
           docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data "$IMAGE"
           # attendre que le nouveau conteneur réponde
-          for i in $(seq 1 10); do curl -sf http://localhost:5000 > /dev/null && break; sleep 2; done
+          curl -sS --fail-with-body --max-time 10 --retry 10 --retry-delay 2 --retry-all-errors \
+               -o accueil.html http://localhost:5000 \
+            || { echo "::error::Le nouveau conteneur ne répond pas correctement"; cat accueil.html 2>/dev/null || true; exit 1; }
           # le contact doit toujours être là
-          curl -sf http://localhost:5000 | grep -q "Pipeline" && echo "Données conservées OK"
+          grep -q "Pipeline" accueil.html \
+            || { echo "::error::Contact absent après recréation du conteneur : données non conservées"; exit 1; }
+          echo "Données conservées OK"
+
+      - name: Afficher l'état et les logs du conteneur en cas d'échec
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs annuaire || true

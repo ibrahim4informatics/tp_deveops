@@ -107,7 +107,7 @@ docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data ghcr.io/ib
 |---|---|
 | Le nom d'image GHCR doit être en minuscules | Conversion avec `${GITHUB_REPOSITORY,,}` |
 | Monter un seul fichier CSV en volume est fragile (Docker crée un dossier si le fichier n'existe pas) | Chemin du CSV rendu configurable (`CSV_FILE`) et volume monté sur le dossier `/app/data` |
-| L'application met quelques secondes à démarrer dans le job Deploy | Boucle de vérification avec `curl` (10 tentatives) |
+| L'application met quelques secondes à démarrer dans le job Deploy | Vérification avec `curl --retry` (10 nouvelles tentatives) |
 | Droits d'écriture sur GHCR | `permissions: packages: write` dans le workflow |
 | Push vers GHCR refusé (`error from registry: denied`) alors que la connexion réussissait : le package existait déjà sans être lié au dépôt | Paramètres du package → *Manage Actions access* → ajout du dépôt avec le rôle *Write* |
 | Premier pipeline en échec : le workflow a été poussé avant le `Dockerfile` | Ajout du `Dockerfile` et du `.dockerignore` dans un commit suivant |
