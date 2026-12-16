@@ -27,7 +27,7 @@ jobs:
       image: ${{ steps.name.outputs.image }}
     steps:
       - name: Récupérer le code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Calculer le nom de l'image (en minuscules)
         id: name
