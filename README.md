@@ -87,9 +87,9 @@ docker run -d --name annuaire -p 5000:5000 -v contacts-data:/app/data ghcr.io/ib
 
 ## Pipeline CI/CD (GitHub Actions)
 À chaque `git push` sur `main` :
-1. **Build** : construction de l'image et publication sur GHCR (`ghcr.io/ibrahim4informatics/tp_deveops`), avec les tags `latest` et SHA du commit.
+1. **Build** : construction de l'image et publication sur GHCR (`ghcr.io/ibrahim4informatics/tp_deveops`), avec le tag SHA du commit.
 2. **Test** : exécution de `pytest` dans l'image publiée.
-3. **Deploy** : `docker pull`, démarrage du conteneur avec le volume `contacts-data`, vérification du port 5000 et de la persistance des données.
+3. **Deploy** : `docker pull`, démarrage du conteneur avec le volume `contacts-data`, vérification du port 5000 et de la persistance des données, puis publication du tag `latest` (seulement si tout a réussi).
 
 ## Captures d'écran
 ### Pipeline : Build → Test → Deploy (3 étapes en vert)

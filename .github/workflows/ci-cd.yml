@@ -38,16 +38,14 @@ jobs:
 
       - name: Construire l'image
         run: |
-          docker build -t ${{ steps.name.outputs.image }}:${{ github.sha }} \
-                       -t ${{ steps.name.outputs.image }}:latest . \
+          docker build -t "${{ steps.name.outputs.image }}:${{ github.sha }}" . \
             || { echo "::error::Échec de la construction de l'image Docker"; exit 1; }
 
+      # seul le tag SHA est publié ici : "latest" n'est mis à jour qu'à la fin du job deploy
       - name: Publier l'image (push)
         run: |
-          for tag in "${{ github.sha }}" latest; do
-            docker push "${{ steps.name.outputs.image }}:$tag" \
-              || { echo "::error::Échec de la publication du tag $tag sur GHCR"; exit 1; }
-          done
+          docker push "${{ steps.name.outputs.image }}:${{ github.sha }}" \
+            || { echo "::error::Échec de la publication de l'image sur GHCR"; exit 1; }
 
       - name: Vérifier que l'image est bien présente sur GHCR
         run: |
@@ -70,7 +68,7 @@ jobs:
         run: docker run --rm "$IMAGE" python -m pytest -v
 
   # ---------------------------------------------------------------
-  # ÉTAPE 3 : DEPLOY -> pull de l'image, lancement avec volume, vérification
+  # ÉTAPE 3 : DEPLOY -> pull de l'image, lancement avec volume, vérification, tag "latest"
   # ---------------------------------------------------------------
   deploy:
     runs-on: ubuntu-latest
@@ -131,3 +129,12 @@ jobs:
         run: |
           docker ps -a
           docker logs annuaire || true
+
+      # exécuté seulement si toutes les étapes précédentes ont réussi
+      - name: Publier le tag latest (image testée et vérifiée)
+        env:
+          LATEST: ${{ needs.build.outputs.image }}:latest
+        run: |
+          docker tag "$IMAGE" "$LATEST"
+          docker push "$LATEST" \
+            || { echo "::error::Échec de la publication du tag latest sur GHCR"; exit 1; }
