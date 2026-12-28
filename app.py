@@ -3,7 +3,7 @@ import os
 from flask import Flask, request, render_template_string, redirect, url_for
 
 app = Flask(__name__)
-# Chemin du fichier CSV : configurable par variable d'environnement (utile dans Docker)
+
 app.config["CSV_FILE"] = os.environ.get("CSV_FILE", "contacts.csv")
 FIELDNAMES = ["id", "nom", "prenom", "telephone", "email"]
 
@@ -92,10 +92,10 @@ def index():
 
 @app.route("/ajouter", methods=["POST"])
 def ajouter_contact():
-    nom = request.form.get("nom")
-    prenom = request.form.get("prenom")
-    telephone = request.form.get("telephone")
-    email = request.form.get("email")
+    nom = request.form.get("nom", "").strip()
+    prenom = request.form.get("prenom", "").strip()
+    telephone = request.form.get("telephone", "").strip()
+    email = request.form.get("email", "").strip()
 
     if not nom or not prenom or not telephone or not email:
         return "Tous les champs sont obligatoires", 400
