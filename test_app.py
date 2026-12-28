@@ -72,3 +72,13 @@ def test_supprimer_contact_met_a_jour_csv(tmp_path):
         res = client.post("/supprimer/1", follow_redirects=True)
         assert res.status_code == 200
         assert b"Benali" not in res.data
+
+
+
+def test_ajouter_contact_avec_espaces(tmp_path):
+    app.config["TESTING"] = True
+    app.config["CSV_FILE"] = str(tmp_path / "test_contacts.csv")
+
+    with app.test_client() as client:
+        res = client.post("/ajouter", data={"nom": " ", "prenom": " ", "telephone": " ", "email": " "})
+        assert res.status_code == 400
